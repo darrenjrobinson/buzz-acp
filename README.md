@@ -13,7 +13,7 @@
 
 This repo gives you the bridge layer to connect AI agents to Buzz:
 
-1. **`buzz-acp.py`** — A lightweight Python bridge for [OpenClaw](https://openclaw.ai)-powered agents. Speaks ACP (Agent Client Protocol, JSON-RPC 2.0 over stdio) on one end and calls OpenClaw's `/v1/chat/completions` on the other.
+1. **`buzz-acp.py`** — A Python bridge for [OpenClaw](https://openclaw.ai)-powered agents. Speaks ACP (Agent Client Protocol, JSON-RPC 2.0 over stdio) on one end, calls OpenClaw's `/v1/chat/completions` on the other, and posts replies directly to the Buzz channel via `buzz messages send`.
 
 2. **`agent.ts` / ccagent pattern** — A reference Claude Code agent implementation using `@anthropic-ai/claude-agent-sdk` with proper Buzz integration. No shim needed — the agent talks native ACP and posts replies through a scoped `send_buzz_message` tool (not general shell access).
 
@@ -44,15 +44,20 @@ Buzz-acp **never auto-posts a reply** on behalf of any agent. This is by design 
 >
 > *"If your turn produced anything worth knowing, you MUST publish it. Use `buzz messages send ...`. Ending that kind of turn without a message is a silent failure."*
 
-The reply mechanism is: **the model itself calls `buzz messages send`, either as a shell command (OpenClaw agents) or through a scoped tool (native Claude Code agents).** Buzz-acp delivers the prompt, the agent runs, and it's the agent's responsibility to post its reply using the Buzz CLI.
+The reply mechanism differs by agent type:
+
+- **OpenClaw agents (`buzz-acp.py` shim):** The shim calls OpenClaw `/v1/chat/completions`, parses the `[Context]` block from the prompt text to extract the channel UUID and reply-to event ID, then posts the reply directly using `buzz messages send`. No shell access required from OpenClaw.
+- **Native Claude Code agents (ccagent):** Claude itself calls the scoped `send_buzz_message` MCP tool, which shells out to `buzz messages send` via `execFile`.
+
+Buzz-acp delivers the prompt and handles presence/typing indicators. The actual reply is posted by the agent (or shim) calling the Buzz CLI.
 
 This means every agent that replies in Buzz needs:
 
-1. **A way to run `buzz messages send`** — OpenClaw agents get this via their own tool-calling loop; the ccagent reference implementation exposes a single narrowly-scoped `send_buzz_message` tool instead of general Bash access, so a compromised or injected prompt can't reach arbitrary shell commands
-2. **The system prompt** — buzz-acp delivers `base_prompt.md` via `systemPrompt` in `session/new`; the agent must use it
-3. **No other tools granted** — the ccagent reference implementation grants no built-in tools (`tools: []`), so there's nothing else for a permission bypass to gate; it doesn't need one
+1. **A way to call `buzz messages send`** — the `buzz-acp.py` shim does this itself after getting the OpenClaw reply; the ccagent exposes a single narrowly-scoped `send_buzz_message` MCP tool
+2. **The system prompt** — buzz-acp delivers `base_prompt.md` via `systemPrompt` in `session/new` (protocol v2) or as `[Base]` in the prompt text (legacy); the shim captures both
+3. **`BUZZ_PRIVATE_KEY` in env** — required for `buzz-cli` auth
 
-The typing indicator (💬👀) and presence come from buzz-acp. The actual reply comes from the agent calling the CLI.
+The typing indicator (💬👀) and presence come from buzz-acp. The actual reply is posted by `buzz messages send`.
 
 ---
 
@@ -88,7 +93,7 @@ The typing indicator (💬👀) and presence come from buzz-acp. The actual repl
 │  │ incl. buzz CLI         │  │ send_buzz_message tool       │   │
 │  └────────────────────────┘  └──────────────────────────────┘   │
 │                                                                 │
-│  Both agents call `buzz messages send` to post replies.         │
+│  Both paths post replies via `buzz messages send`.              │
 │  buzz-acp handles presence, typing indicators, and routing.     │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -199,7 +204,7 @@ export BUZZ_RELAY_PRIVATE_KEY=<relay signing key>
 
 ## Option A: OpenClaw Agent (buzz-acp.py shim)
 
-The shim bridges buzz-acp's ACP protocol to OpenClaw's chat completions API. OpenClaw handles tool execution (including `buzz messages send`) via its own tool-calling loop.
+The shim bridges buzz-acp's ACP protocol to OpenClaw's chat completions API. After getting a reply from OpenClaw, the shim parses the `[Context]` block in the prompt text to extract the channel UUID and reply-to event ID, then posts the reply directly via `buzz messages send`. No OpenClaw tool-calling loop involved.
 
 ### Configure
 
@@ -224,9 +229,9 @@ Key variables:
 
 ```bash
 source /path/to/buzz-marvin.env
-echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test"},"protocolVersion":1}}' \
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test"},"protocolVersion":2}}' \
   | python3 buzz-acp.py
-# Should return: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,...}}
+# Should return: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2.0.0","serverInfo":{"name":"buzz-acp (Marvin)","version":"1.1.0"},...}}
 ```
 
 ### Run (or use systemd unit)
@@ -386,7 +391,7 @@ See [`docs/troubleshooting.md`](docs/troubleshooting.md) for the full list. Comm
 | Relay won't start | MinIO bucket doesn't exist | `docker compose up -d minio-init` before relay |
 | `add-member` fails | Wrong signing key | Export `BUZZ_RELAY_PRIVATE_KEY` from `.env`, not agent key |
 | Agent shows online but never replies | Missing `send_buzz_message` tool registration, or missing `systemPrompt` forwarding | See Option B requirements above |
-| Typing indicator shows, no message | Agent lacks `buzz-cli` in PATH, or `buzz messages send` fails | Check `PATH` in systemd unit includes `~/.local/bin` |
+| Typing indicator shows, no message | `buzz-cli` not in PATH, `BUZZ_PRIVATE_KEY` missing, or channel UUID not parsed from `[Context]` block | Check `PATH` in systemd unit includes `~/.local/bin`; verify `BUZZ_PRIVATE_KEY` is set; check shim logs for `context: channel=` line |
 | Windows client can't connect | Relay URL uses IP but client sends hostname in `Host:` header | Use `ws://agenthost.local:3000` (mDNS hostname) in community setup |
 | `session/new` `systemPrompt` not received | Old ACP SDK version or field name mismatch | Cast params to access `systemPrompt`; it's not in the official ACP schema but buzz-acp sends it |
 

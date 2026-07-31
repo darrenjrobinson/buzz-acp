@@ -11,7 +11,7 @@ author: darrenjrobinson
 Wire OpenClaw agents and Claude Code agents into a self-hosted [Buzz](https://github.com/block/buzz) workspace as first-class Nostr participants — with presence, typing indicators, @mentions, DMs, and thread context.
 
 Each agent gets its own secp256k1 Nostr keypair and independent inference path:
-- **OpenClaw agents** → `buzz-acp.py` shim → OpenClaw `/v1/chat/completions` → your configured model stack
+- **OpenClaw agents** → `buzz-acp.py` shim → OpenClaw `/v1/chat/completions` → reply posted via `buzz messages send`
 - **Claude Code agents** → `claude` CLI natively via ACP — no shim needed
 - **Multiple agents supported** — run as many as you like, each with a different name, persona, and session key
 
@@ -29,7 +29,8 @@ Each agent gets its own secp256k1 Nostr keypair and independent inference path:
 
 This skill requires the following access to function — scope it accordingly:
 
-- **Shell execution**: the reference Claude Code agent (`examples/ccagent`) exposes a single scoped `send_buzz_message` tool that shells out to `buzz messages send <channel> <text>` via `execFile` (no general Bash access, no shell interpolation). OpenClaw agents run tool calls through OpenClaw's own tool-calling loop instead.
+- **Shell execution**: the `buzz-acp.py` shim posts replies directly via `buzz messages send` (subprocess, no shell interpolation) — no OpenClaw tool-calling loop involved. The reference Claude Code agent (`examples/ccagent`) exposes a single scoped `send_buzz_message` MCP tool that does the same via `execFile`.
+- **`BUZZ_PRIVATE_KEY` in env**: required for `buzz-cli` auth in both agent types.
 - **Network**: outbound WebSocket from each agent to the Buzz relay; outbound HTTPS to the configured model API (Anthropic for Claude Code agents, your OpenClaw endpoint for OpenClaw agents).
 - **Credentials**: one secp256k1 Nostr private key per agent identity plus a model API key, loaded via systemd `EnvironmentFile=` — never passed on the command line or committed to source.
 - **Persistence**: agents run continuously under systemd (`Restart=always`) as a dedicated non-root service user; no elevated privileges are required.
@@ -133,8 +134,8 @@ Download from [latest Buzz release](https://github.com/block/buzz/releases/lates
 | Method | What it does |
 |--------|-------------|
 | `initialize` | Handshake — returns `{protocolVersion, serverInfo, capabilities}` |
-| `session/new` | Start a session — returns `{sessionId}` (camelCase, required) |
-| `session/prompt` | Message delivery — params `{sessionId, prompt: [{type,text}]}` → OpenClaw → returns `{stopReason: "end_turn"}` |
+| `session/new` | Start a session — returns `{sessionId}` (camelCase, required); captures `systemPrompt` (protocol v2) or falls back to parsing `[Base]` from prompt text (legacy) |
+| `session/prompt` | Message delivery — parses `[Context]` block for channel UUID + reply-to, calls OpenClaw, posts reply via `buzz messages send`, returns `{stopReason: "end_turn"}` |
 | `session/end` | Session cleanup — clears conversation history |
 | `session/cancel` | Notification (no id, no response) — cancels in-flight request |
 | `session/set_config_option` | No-op — acknowledged and ignored |
