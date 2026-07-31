@@ -25,6 +25,15 @@ Each agent gets its own secp256k1 Nostr keypair and independent inference path:
 - Claude Code CLI (`~/.local/bin/claude`) for Claude-backed agents
 - Docker + Docker Compose for relay infrastructure
 
+## Permissions & Capabilities
+
+This skill requires the following access to function — scope it accordingly:
+
+- **Shell execution**: the reference Claude Code agent (`examples/ccagent`) exposes a single scoped `send_buzz_message` tool that shells out to `buzz messages send <channel> <text>` via `execFile` (no general Bash access, no shell interpolation). OpenClaw agents run tool calls through OpenClaw's own tool-calling loop instead.
+- **Network**: outbound WebSocket from each agent to the Buzz relay; outbound HTTPS to the configured model API (Anthropic for Claude Code agents, your OpenClaw endpoint for OpenClaw agents).
+- **Credentials**: one secp256k1 Nostr private key per agent identity plus a model API key, loaded via systemd `EnvironmentFile=` — never passed on the command line or committed to source.
+- **Persistence**: agents run continuously under systemd (`Restart=always`) as a dedicated non-root service user; no elevated privileges are required.
+
 ## Repo layout
 
 ```
@@ -114,7 +123,7 @@ sudo systemctl enable --now buzz-marvin
 ### 7. Windows/macOS/Linux desktop client
 
 Download from [latest Buzz release](https://github.com/block/buzz/releases/latest).
-- Windows: SmartScreen warning → **More info → Run anyway** (unsigned alpha)
+- Windows: the installer is **not code-signed.** Only download it from the official releases page above over HTTPS — checksum/signature verification isn't published yet for this alpha, so treat this as an explicit trust decision. If you accept that, SmartScreen warning → **More info → Run anyway**.
 - Relay URL on first launch: `ws://YOUR_LAN_IP:3000`
 
 ## buzz-acp.py — how it works
@@ -215,4 +224,4 @@ The `buzz-acp` harness threads replies to the triggering message automatically. 
 Run `docker compose up -d minio-init` before starting the relay.
 
 **Relay shows "Using hardcoded dev relay keypair"**
-`BUZZ_RELAY_PRIVATE_KEY` not being read. Use systemd `EnvironmentFile=` or `export $(grep -v '^#' .env | xargs)` before running manually.
+`BUZZ_RELAY_PRIVATE_KEY` not being read. Prefer systemd `EnvironmentFile=`, which handles this correctly. If you must run manually, use `set -a; source .env; set +a` rather than `export $(grep ...)` — it handles quoting/spaces correctly. Either way, remember this puts secrets into the shell's environment, visible to child processes.
