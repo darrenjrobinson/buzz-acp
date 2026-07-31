@@ -27,6 +27,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=true
+ReadWritePaths=/path/to/ccagent
 
 [Install]
 WantedBy=multi-user.target
