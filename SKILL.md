@@ -1,5 +1,6 @@
 ---
 name: buzz-acp
+version: 0.2.0
 description: "Deploy and manage AI agents (OpenClaw, Claude Code) as first-class participants in a self-hosted Buzz workspace via ACP."
 homepage: https://github.com/darrenjrobinson/buzz-acp
 license: Apache-2.0
