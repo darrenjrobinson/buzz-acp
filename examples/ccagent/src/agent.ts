@@ -41,9 +41,11 @@ const sendBuzzMessage = tool(
   },
   async ({ channel, text }) => {
     try {
-      const { stdout } = await execFileAsync("buzz", ["messages", "send", channel, text], {
-        timeout: 15_000,
-      });
+      const { stdout } = await execFileAsync(
+        "buzz",
+        ["messages", "send", "--channel", channel, "--content", text],
+        { timeout: 15_000 },
+      );
       return { content: [{ type: "text", text: stdout || "Message sent." }] };
     } catch (err) {
       return {
@@ -133,7 +135,7 @@ export class ZaphoidAgent implements Agent {
     const abortController = new AbortController();
     session.abortController = abortController;
 
-    const stream = query({
+    const makeStream = (resume: string | undefined) => query({
       prompt: text,
       options: {
         cwd: session.cwd,
@@ -146,11 +148,12 @@ export class ZaphoidAgent implements Agent {
         allowedTools: ["mcp__buzz__send_buzz_message"],
         permissionMode: "default",
         systemPrompt: session.systemPrompt,
-        resume: session.claudeSessionId,
+        resume,
         abortController,
       },
     });
 
+    let stream = makeStream(session.claudeSessionId);
     let stopReason: PromptResponse["stopReason"] = "end_turn";
 
     try {
@@ -193,6 +196,28 @@ export class ZaphoidAgent implements Agent {
     } catch (err) {
       if (abortController.signal.aborted) {
         stopReason = "cancelled";
+      } else if (
+        session.claudeSessionId &&
+        err instanceof Error &&
+        err.message.includes("No conversation found with session ID")
+      ) {
+        // Stale Claude Code session ID (e.g. after a restart) — clear it and
+        // retry once from scratch so the conversation continues without error.
+        console.error(`[Zaphoid] Stale session ID ${session.claudeSessionId} — retrying fresh`);
+        session.claudeSessionId = undefined;
+        stream = makeStream(undefined);
+        try {
+          for await (const message of stream) {
+            if ("session_id" in message && message.session_id) {
+              session.claudeSessionId = message.session_id;
+            }
+            if (message.type === "result") {
+              stopReason = message.subtype === "success" ? "end_turn" : "refusal";
+            }
+          }
+        } catch (retryErr) {
+          throw retryErr;
+        }
       } else {
         throw err;
       }
