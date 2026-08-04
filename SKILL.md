@@ -164,11 +164,13 @@ OPENCLAW_AGENT_NAME=Marvin
 
 ### Additional OpenClaw agent env
 
-To run a second (or third) OpenClaw agent, copy `buzz-marvin.env.example` and change:
-- `BUZZ_PRIVATE_KEY` — a new keypair from `buzz-admin generate-key`
-- `OPENCLAW_SESSION_KEY` — a unique session key (e.g. `agent:main:buzz:myagent`)
-- `OPENCLAW_AGENT_NAME` — the agent's display name for logs
-- `OPENCLAW_SYSTEM_PROMPT` — persona/instructions for this agent
+For multiple identities on one gateway, use one worker and secret file per
+identity. Set `BUZZ_ACCOUNT=<name>`, retain `BUZZ_PRIVATE_KEY` for the parent
+harness, and provide `BUZZ_<NAME>_PRIVATE_KEY`,
+`OPENCLAW_<NAME>_SESSION_KEY`, and `OPENCLAW_<NAME>_AGENT_NAME` for the bridge.
+See `examples/buzz-main.env.example`, `examples/buzz-sure.env.example`, and
+`systemd/buzz-openclaw@.service`. Named workers fail closed when a scoped value
+is missing; unset `BUZZ_ACCOUNT` to retain legacy single-account behavior.
 
 ### Claude Code agent env (no shim needed)
 

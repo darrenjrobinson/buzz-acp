@@ -97,6 +97,9 @@ buzz-acp --agent-command python3 \
 
 Common causes:
 - `BUZZ_PRIVATE_KEY` not set or malformed
+- In named-account mode, one of `BUZZ_<ACCOUNT>_PRIVATE_KEY`,
+  `OPENCLAW_<ACCOUNT>_SESSION_KEY`, or `OPENCLAW_<ACCOUNT>_AGENT_NAME` is absent.
+  The bridge intentionally does not fall back to legacy identity values.
 - `BUZZ_RELAY_URL` unreachable
 - Agent not registered as relay member
 

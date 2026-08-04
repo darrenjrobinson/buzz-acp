@@ -21,6 +21,18 @@ Environment variables:
     BUZZ_RELAY_URL          Buzz relay URL     (for buzz-cli)
     BUZZ_PRIVATE_KEY        Agent Nostr private key (for buzz-cli)
 
+Multi-account mode (optional):
+    BUZZ_ACCOUNT            Account name selected by this worker (e.g. main or sure)
+    BUZZ_<ACCOUNT>_PRIVATE_KEY
+                            Selected account's Nostr private key
+    OPENCLAW_<ACCOUNT>_SESSION_KEY
+                            Selected account's OpenClaw session key
+    OPENCLAW_<ACCOUNT>_AGENT_NAME
+                            Selected account's display name
+
+When BUZZ_ACCOUNT is set, account-scoped values are required and legacy identity
+variables are not used as fallbacks. This prevents accidental cross-account use.
+
 ACP protocol: JSON-RPC 2.0 over stdin/stdout. One JSON object per line.
 
 Author:  Marvin (OpenClaw agent) + Darren Robinson
@@ -36,16 +48,67 @@ import subprocess
 import threading
 import uuid
 import logging
+from dataclasses import dataclass
 from urllib.request import urlopen, Request
 from urllib.error import URLError, HTTPError
 
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class AccountConfig:
+    """Identity and OpenClaw routing values for one bridge worker."""
+
+    account: str | None
+    private_key: str | None
+    session_key: str
+    agent_name: str
+
+
+def _account_env_prefix(account: str) -> str:
+    """Convert an account name to its deterministic environment prefix."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", account):
+        raise ValueError("BUZZ_ACCOUNT must contain only letters, numbers, '_' or '-'")
+    return account.upper().replace("-", "_")
+
+
+def _load_account_config(env=None) -> AccountConfig:
+    """Load legacy config or a strictly isolated named account config."""
+    env = os.environ if env is None else env
+    account = env.get("BUZZ_ACCOUNT", "").strip()
+    if not account:
+        return AccountConfig(
+            account=None,
+            private_key=env.get("BUZZ_PRIVATE_KEY"),
+            session_key=env.get("OPENCLAW_SESSION_KEY", "agent:main:buzz:marvin"),
+            agent_name=env.get("OPENCLAW_AGENT_NAME", "Marvin"),
+        )
+
+    prefix = _account_env_prefix(account)
+    names = {
+        "private_key": f"BUZZ_{prefix}_PRIVATE_KEY",
+        "session_key": f"OPENCLAW_{prefix}_SESSION_KEY",
+        "agent_name": f"OPENCLAW_{prefix}_AGENT_NAME",
+    }
+    missing = [name for name in names.values() if not env.get(name, "").strip()]
+    if missing:
+        raise ValueError(
+            f"BUZZ_ACCOUNT={account!r} requires account-scoped variables: "
+            + ", ".join(missing)
+        )
+    return AccountConfig(
+        account=account,
+        private_key=env[names["private_key"]],
+        session_key=env[names["session_key"]],
+        agent_name=env[names["agent_name"]],
+    )
+
+
+ACCOUNT_CONFIG    = _load_account_config()
 OPENCLAW_URL      = os.environ.get("OPENCLAW_URL", "http://localhost:18789")
 OPENCLAW_API_KEY  = os.environ.get("OPENCLAW_API_KEY", "")
-SESSION_KEY       = os.environ.get("OPENCLAW_SESSION_KEY", "agent:main:buzz:marvin")
-AGENT_NAME        = os.environ.get("OPENCLAW_AGENT_NAME", "Marvin")
+SESSION_KEY       = ACCOUNT_CONFIG.session_key
+AGENT_NAME        = ACCOUNT_CONFIG.agent_name
 
 # Path to buzz-cli binary
 BUZZ_CLI = os.environ.get("BUZZ_CLI", "/home/marvin/.local/bin/buzz")
@@ -207,12 +270,22 @@ def _post_to_buzz(channel_id: str, content: str, reply_to: str | None = None) ->
         cmd.extend(["--reply-to", reply_to])
 
     try:
+        # Never expose other configured account keys to buzz-cli. Named-account
+        # mode supplies only the selected key under the legacy name understood
+        # by the CLI; legacy mode preserves the original inherited environment.
+        cli_env = os.environ.copy()
+        if ACCOUNT_CONFIG.account:
+            for name in list(cli_env):
+                if re.fullmatch(r"BUZZ_[A-Z0-9_]+_PRIVATE_KEY", name):
+                    cli_env.pop(name, None)
+            cli_env["BUZZ_PRIVATE_KEY"] = ACCOUNT_CONFIG.private_key or ""
         result = subprocess.run(
             cmd,
             input=content,
             capture_output=True,
             text=True,
             timeout=30,
+            env=cli_env,
         )
         if result.returncode == 0:
             log.info("posted reply to channel %s (reply_to=%s)", channel_id, reply_to or "none")
@@ -516,8 +589,9 @@ HANDLERS = {
 # Main loop
 # ---------------------------------------------------------------------------
 def main() -> None:
-    log.info("starting — agent=%s relay=%s session=%s buzz_cli=%s",
-             AGENT_NAME, OPENCLAW_URL, SESSION_KEY, BUZZ_CLI)
+    log.info("starting — account=%s agent=%s relay=%s session=%s buzz_cli=%s",
+             ACCOUNT_CONFIG.account or "legacy", AGENT_NAME, OPENCLAW_URL,
+             SESSION_KEY, BUZZ_CLI)
     for raw_line in sys.stdin:
         raw_line = raw_line.strip()
         if not raw_line:

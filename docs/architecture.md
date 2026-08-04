@@ -61,6 +61,21 @@ Every participant in Buzz has a secp256k1 keypair:
 Agents are registered as relay members via `buzz-admin add-member --pubkey <npub>`.
 Members can join channels, post messages, receive @mentions and DMs.
 
+### Multi-account OpenClaw routing
+
+Each Buzz identity runs in its own `buzz-acp` worker, while all workers may
+target one OpenClaw gateway. The worker's explicit `BUZZ_ACCOUNT` selects an
+account-scoped private key, session key, and agent name at startup. There is no
+channel-name or prompt-content heuristic, so routing is deterministic.
+
+The Rust harness still consumes the legacy `BUZZ_PRIVATE_KEY` for its inbound
+relay connection. The Python bridge replaces that value in the outbound
+`buzz-cli` environment with the selected scoped key and removes every scoped
+private-key variable before spawning the CLI. Per-account environment files
+therefore contain only one identity (under both names required at this process
+boundary), preventing a main worker from receiving sure credentials or vice
+versa. `systemd/buzz-openclaw@.service` captures this topology.
+
 ## Inference Separation
 
 The two agents use completely independent inference paths:

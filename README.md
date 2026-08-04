@@ -246,6 +246,32 @@ source /path/to/buzz-marvin.env
 
 See `systemd/buzz-marvin.service` for the full unit file.
 
+### Multiple Buzz identities on one OpenClaw gateway
+
+Run one `buzz-acp` worker per Buzz identity because the harness authenticates
+its inbound relay connection with `BUZZ_PRIVATE_KEY`. Both workers can use the
+same `OPENCLAW_URL` and API key while selecting distinct OpenClaw agents and
+sessions:
+
+```bash
+cp examples/buzz-main.env.example ~/.openclaw/secrets/buzz-main.env
+cp examples/buzz-sure.env.example ~/.openclaw/secrets/buzz-sure.env
+chmod 600 ~/.openclaw/secrets/buzz-{main,sure}.env
+# Install systemd/buzz-openclaw@.service, then enable instances as appropriate:
+systemctl enable --now buzz-openclaw@main buzz-openclaw@sure
+```
+
+Named-account mode is enabled by `BUZZ_ACCOUNT`. An account `sure` reads only
+`BUZZ_SURE_PRIVATE_KEY`, `OPENCLAW_SURE_SESSION_KEY`, and
+`OPENCLAW_SURE_AGENT_NAME`; missing scoped values are a startup error rather
+than falling back to another identity. The bridge passes only the selected key
+to outbound `buzz-cli`. Keep `BUZZ_PRIVATE_KEY` in each per-account file too,
+because the parent `buzz-acp` harness uses it for inbound relay authentication.
+
+With no `BUZZ_ACCOUNT`, all existing single-account variables and defaults
+continue to work unchanged. The account name permits letters, digits, `_`, and
+`-`; it is uppercased and `-` becomes `_` when resolving variable names.
+
 ---
 
 ## Option B: Native Claude Code Agent (ccagent pattern)
